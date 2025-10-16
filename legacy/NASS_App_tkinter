@@ -4,10 +4,29 @@ import pandas as pd
 import threading
 from tkinter import messagebox
 import numpy as np
+import os
+from dotenv import load_dotenv
 
 
-# Define your API key and base URL
-api_key = '' #Insert your API key here
+# Load API key from .env and define base URL
+load_dotenv()
+# Read NASS API key from environment; strip surrounding quotes if present
+api_key = os.getenv('NASS_API_KEY', '')
+if isinstance(api_key, str):
+    api_key = api_key.strip().strip("'\"")
+
+# If the API key is missing, show a dialog and exit immediately (user requested no run without key)
+if not api_key:
+    # Create a temporary hidden Tk root to show a messagebox then exit
+    try:
+        _tmp_root = tk.Tk()
+        _tmp_root.withdraw()
+        messagebox.showwarning("NASS API key missing", "No NASS_API_KEY found in .env. Please add your NASS API key to the .env file (NASS_API_KEY=your_key). The application will exit until a key is provided.")
+        _tmp_root.destroy()
+    except Exception:
+        print("No NASS_API_KEY found in .env. Please add your NASS API key to the .env file. Exiting.")
+    import sys
+    sys.exit(0)
 base_url = 'https://quickstats.nass.usda.gov/api/api_GET/'
 
 # Dictionary to map region numbers to their names
@@ -22,6 +41,10 @@ regions_states_df = None
 
 # Function to fetch and display the list of crops
 def fetch_crops():
+    # Prevent API call when API key is missing
+    if not api_key:
+        messagebox.showwarning("NASS API key missing", "No NASS_API_KEY found in .env. Please add your NASS API key to the .env file to enable API calls.")
+        return
     # Define query parameters to fetch available commodity_desc values
     params = {
         'key': api_key,
@@ -45,6 +68,10 @@ def fetch_crops():
 # Function to fetch and display the list of parameters (short_desc values)
 def fetch_parameters():
     global selected_crop  # Access the global variable
+    # Prevent API call when API key is missing
+    if not api_key:
+        messagebox.showwarning("NASS API key missing", "No NASS_API_KEY found in .env. Please add your NASS API key to the .env file to enable API calls.")
+        return
     selected_crop = crop_listbox.get(crop_listbox.curselection())
     
     # Define query parameters to fetch available short_desc values for the selected crop
@@ -94,6 +121,11 @@ def select_parameters():
 # Function to fetch and store data
 def fetch_and_store_data():
     global selected_crop, selected_parameters, df
+
+    # Prevent API call when API key is missing
+    if not api_key:
+        messagebox.showwarning("NASS API key missing", "No NASS_API_KEY found in .env. Please add your NASS API key to the .env file to enable API calls.")
+        return
 
     if selected_crop and selected_parameters:
         # Show loading message and disable buttons
@@ -332,11 +364,11 @@ def process_data(agg_level):
         total_contains_d_count = contains_d_count[contains_d_count.index != 'US TOTAL'].sum()
 
         # Create DataFrames for "{agg_level} TOTAL" rows
-        total_value_df = pd.DataFrame(total_value).T
+        total_value_df = pd.DataFrame([total_value])
         total_value_df.index = [f"{agg_level} TOTAL"]
-        total_count_df = pd.DataFrame(total_count).T
+        total_count_df = pd.DataFrame([total_count])
         total_count_df.index = [f"{agg_level} TOTAL"]
-        total_contains_d_count_df = pd.DataFrame(total_contains_d_count).T
+        total_contains_d_count_df = pd.DataFrame([total_contains_d_count])
         total_contains_d_count_df.index = [f"{agg_level} TOTAL"]
 
         # Calculate the "US TOTAL" row for sum, count, and contains_d_count
@@ -349,13 +381,22 @@ def process_data(agg_level):
         count_df = count_df.drop('US TOTAL')
         contains_d_count = contains_d_count.drop('US TOTAL')
 
-        # Append the "{agg_level} TOTAL" and the new "US TOTAL" rows to the sum, count, and contains_d_count DataFrames
-        sum_value_df = sum_value_df.append(total_value_df)
-        count_df = count_df.append(total_count_df)
-        contains_d_count = contains_d_count.append(total_contains_d_count_df)
-        sum_value_df = sum_value_df.append(us_total_value)
-        count_df = count_df.append(us_total_count)
-        contains_d_count = contains_d_count.append(us_total_contains_d_count)
+        # Append the "{agg_level} TOTAL" rows using pd.concat
+        sum_value_df = pd.concat([sum_value_df, total_value_df], axis=0)
+        count_df = pd.concat([count_df, total_count_df], axis=0)
+        contains_d_count = pd.concat([contains_d_count, total_contains_d_count_df], axis=0)
+
+        # Append the US TOTAL rows (convert Series to DataFrame first)
+        us_total_value_df = pd.DataFrame([us_total_value])
+        us_total_value_df.index = ['US TOTAL']
+        us_total_count_df = pd.DataFrame([us_total_count])
+        us_total_count_df.index = ['US TOTAL']
+        us_total_contains_d_count_df = pd.DataFrame([us_total_contains_d_count])
+        us_total_contains_d_count_df.index = ['US TOTAL']
+
+        sum_value_df = pd.concat([sum_value_df, us_total_value_df], axis=0)
+        count_df = pd.concat([count_df, us_total_count_df], axis=0)
+        contains_d_count = pd.concat([contains_d_count, us_total_contains_d_count_df], axis=0)
 
         # Combine sum, count, and contains_d_count DataFrames side by side
         result_df = pd.concat([sum_value_df, count_df, contains_d_count], axis=1, keys=["Sum", "Count", "Contains_D_Count"])
@@ -377,8 +418,7 @@ def process_data(agg_level):
         if agg_level == 'region':
             result_df = pd.merge(result_df, regions_states_df, left_on='Region', right_on='Region', how='left')
 
-        
-       # Display the resulting DataFrame
+        # Display the resulting DataFrame
         print(result_df)
 
         # You can also export the processed DataFrame to a CSV file if needed
@@ -391,6 +431,11 @@ def process_data(agg_level):
 # Create the main application window
 app = tk.Tk()
 app.title("Crop Selection App")
+
+# Warn the user if the API key is missing (do this after creating the Tk root so messagebox works)
+if not api_key:
+    # showwarning is non-blocking but will display a dialog; still allow GUI to run
+    messagebox.showwarning("NASS API key missing", "No NASS_API_KEY found in .env. Please add your NASS API key to the .env file (NASS_API_KEY=your_key) to enable API calls.")
 
 # Create a loading label but hide it initially
 loading_message = "Fetching and processing data..."
@@ -433,4 +478,15 @@ greeting_label = tk.Label(app, text="")
 greeting_label.pack()
 
 # Start the application's main loop
+# If API key is missing, disable API-related buttons so no calls can be made
+if not api_key:
+    try:
+        fetch_button.config(state="disabled")
+        select_button.config(state="disabled")
+        select_parameters_button.config(state="disabled")
+        fetch_data_button.config(state="disabled")
+    except Exception:
+        # ignore if widgets aren't present for some reason
+        pass
+
 app.mainloop()
